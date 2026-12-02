@@ -79,7 +79,7 @@ body {
 .wheels-container,
 .method-row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr auto auto 1fr;
     gap: 40px;
     margin-bottom: 10px;
     max-width: 100%;
@@ -101,7 +101,7 @@ body {
 
     .wheels-container,
     .method-row {
-        gap: 10px;
+        gap: 6px;
         margin-bottom: 10px;
     }
 
@@ -322,6 +322,91 @@ body {
     margin-bottom: 20px;
 }
 
+/* Value (Brightness) Bars */
+.value-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 0;
+    padding-bottom: 12px;
+    min-width: 24px;
+}
+
+.value-bar-label {
+    font-family: 'Courier New', monospace;
+    font-size: 0.7rem;
+    color: var(--gray-text);
+    margin-bottom: 6px;
+    user-select: none;
+}
+
+.value-bar-label-bottom {
+    color: var(--teal-bright);
+    margin-bottom: 0;
+    margin-top: 6px;
+}
+
+.value-bar-track {
+    position: relative;
+    width: 24px;
+    flex: 1;
+    border-radius: 12px;
+    overflow: hidden;
+    cursor: pointer;
+    touch-action: none;
+    border: 1px solid rgba(47, 127, 122, 0.2);
+}
+
+.value-bar-gradient {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    border-radius: 12px;
+}
+
+.value-bar-thumb {
+    position: absolute;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 2.5px solid rgba(255, 255, 255, 0.9);
+    box-shadow: 0 0 6px rgba(0, 0, 0, 0.5);
+    cursor: grab;
+    pointer-events: none;
+}
+
+.value-bar-thumb:active {
+    cursor: grabbing;
+}
+
+@media (max-width: 800px) {
+    .value-bar {
+        min-width: 18px;
+    }
+
+    .value-bar-track {
+        width: 18px;
+    }
+
+    .value-bar-thumb {
+        width: 16px;
+        height: 16px;
+    }
+
+    .value-bar-label {
+        font-size: 0.6rem;
+        margin-bottom: 4px;
+    }
+
+    .value-bar-label-bottom {
+        margin-top: 4px;
+    }
+}
+
 /* Spiral revolutions slider - mobile only */
 .spiral-controls {
     display: none;
@@ -363,7 +448,7 @@ body {
 
     .wheels-container,
     .method-row {
-        gap: 10px;
+        gap: 8px;
         margin-bottom: 10px;
     }
 
@@ -870,6 +955,33 @@ input[type="range"]::-moz-range-thumb {
     .footer .small {
         font-size: 0.75rem;
     }
+}
+
+/* Copy toast */
+.copy-toast {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) scale(0.9);
+    background: var(--card-bg);
+    border: 1px solid var(--teal);
+    border-radius: 10px;
+    padding: 12px 20px;
+    font-family: 'Courier New', monospace;
+    font-size: 0.85rem;
+    color: var(--white);
+    z-index: 2000;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s, transform 0.2s;
+    white-space: pre-line;
+    text-align: center;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+}
+
+.copy-toast.visible {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
 }
 
 /* Desktop/Laptop: model section overrides (must come after default .model-container) */

@@ -94,8 +94,13 @@ window.ColorApp.Cylinder = {};
         uniform vec3 u_planePoint;
         uniform vec3 u_planeNormal;
         uniform float u_clipEnabled;
+        uniform float u_clipToCylinder;
 
         void main() {
+            if (u_clipToCylinder > 0.5) {
+                float r = length(vec2(v_position.x, v_position.z));
+                if (r > 0.5 || v_position.y < 0.0 || v_position.y > 1.0) discard;
+            }
             if (u_clipEnabled > 0.5) {
                 float dist = dot(v_position - u_planePoint, u_planeNormal);
                 if (dist > 0.0) discard;
@@ -202,6 +207,54 @@ window.ColorApp.Cylinder = {};
         return new Float32Array(vertices);
     }
 
+    function calculateCylinderPlaneVectors(posA, posB) {
+        var abDir = Matrix.vec3Normalize(Matrix.vec3Sub(posB, posA));
+
+        var up = [0, 1, 0];
+        var perpDir = Matrix.vec3Cross(abDir, up);
+        var perpLen = Math.sqrt(perpDir[0]*perpDir[0] + perpDir[1]*perpDir[1] + perpDir[2]*perpDir[2]);
+        if (perpLen < 0.001) {
+            up = [1, 0, 0];
+            perpDir = Matrix.vec3Cross(abDir, up);
+        }
+        perpDir = Matrix.vec3Normalize(perpDir);
+
+        var normal = Matrix.vec3Normalize(Matrix.vec3Cross(abDir, perpDir));
+
+        return { abDir: abDir, perpDir: perpDir, normal: normal };
+    }
+
+    function generateCylinderCrossSection(posA, posB, resolution) {
+        resolution = resolution || 32;
+        var vertices = [];
+
+        var planeVectors = calculateCylinderPlaneVectors(posA, posB);
+        var abDir = planeVectors.abDir;
+        var perpDir = planeVectors.perpDir;
+
+        var mid = Matrix.vec3Scale(Matrix.vec3Add(posA, posB), 0.5);
+        var extent = 1.0;
+
+        for (var i = 0; i < resolution; i++) {
+            for (var j = 0; j < resolution; j++) {
+                var tAB1 = -extent + (i / resolution) * (extent * 2);
+                var tAB2 = -extent + ((i + 1) / resolution) * (extent * 2);
+                var tPerp1 = -extent + (j / resolution) * (extent * 2);
+                var tPerp2 = -extent + ((j + 1) / resolution) * (extent * 2);
+
+                var p00 = Matrix.vec3Add(Matrix.vec3Add(mid, Matrix.vec3Scale(abDir, tAB1)), Matrix.vec3Scale(perpDir, tPerp1));
+                var p10 = Matrix.vec3Add(Matrix.vec3Add(mid, Matrix.vec3Scale(abDir, tAB2)), Matrix.vec3Scale(perpDir, tPerp1));
+                var p01 = Matrix.vec3Add(Matrix.vec3Add(mid, Matrix.vec3Scale(abDir, tAB1)), Matrix.vec3Scale(perpDir, tPerp2));
+                var p11 = Matrix.vec3Add(Matrix.vec3Add(mid, Matrix.vec3Scale(abDir, tAB2)), Matrix.vec3Scale(perpDir, tPerp2));
+
+                vertices.push.apply(vertices, p00.concat(p10, p11));
+                vertices.push.apply(vertices, p00.concat(p11, p01));
+            }
+        }
+
+        return new Float32Array(vertices);
+    }
+
     function generateCylinderWireframe(segments) {
         var edges = [];
         var radius = 0.5;
@@ -276,36 +329,9 @@ window.ColorApp.Cylinder = {};
         var hsvA = Color.rgb2hsv(colorA[0], colorA[1], colorA[2]);
         var hsvB = Color.rgb2hsv(colorB[0], colorB[1], colorB[2]);
 
-        // Draw solid cylinder
-        gl.disable(gl.BLEND);
-        if (cylinderSolidProgram) {
-            gl.useProgram(cylinderSolidProgram);
-
-            var sideVertices = generateCylinderVertices(64, 32);
-            var sideBuffer = gl.createBuffer();
-            gl.bindBuffer(gl.ARRAY_BUFFER, sideBuffer);
-            gl.bufferData(gl.ARRAY_BUFFER, sideVertices, gl.STATIC_DRAW);
-
-            var solidPosLoc = gl.getAttribLocation(cylinderSolidProgram, 'a_position');
-            gl.enableVertexAttribArray(solidPosLoc);
-            gl.vertexAttribPointer(solidPosLoc, 3, gl.FLOAT, false, 0, 0);
-
-            var solidMatrixLoc = gl.getUniformLocation(cylinderSolidProgram, 'u_matrix');
-            gl.uniformMatrix4fv(solidMatrixLoc, false, matrix);
-
-            var clipEnabledLoc = gl.getUniformLocation(cylinderSolidProgram, 'u_clipEnabled');
-            gl.uniform1f(clipEnabledLoc, 0.0);
-
-            gl.drawArrays(gl.TRIANGLES, 0, sideVertices.length / 3);
-
-            var capVertices = generateCylinderCaps(64);
-            var capBuffer = gl.createBuffer();
-            gl.bindBuffer(gl.ARRAY_BUFFER, capBuffer);
-            gl.bufferData(gl.ARRAY_BUFFER, capVertices, gl.STATIC_DRAW);
-            gl.vertexAttribPointer(solidPosLoc, 3, gl.FLOAT, false, 0, 0);
-
-            gl.drawArrays(gl.TRIANGLES, 0, capVertices.length / 3);
-        }
+        // Compute A and B positions in cylinder space (needed for clip plane + points)
+        var posA = hsvToCylinderPos(hsvA[0], hsvA[1], hsvA[2]);
+        var posB = hsvToCylinderPos(hsvB[0], hsvB[1], hsvB[2]);
 
         // Calculate hue values for T point positioning
         var hueA = hsvA[0];
@@ -327,12 +353,72 @@ window.ColorApp.Cylinder = {};
             hueA += spiralRevolutions;
         }
 
+        // Compute clip plane from A-B positions (same approach as the cube)
+        var planeVectors = calculateCylinderPlaneVectors(posA, posB);
+        var planeNormal = Matrix.vec3Scale(planeVectors.normal, -1);
+        var planeMid = Matrix.vec3Scale(Matrix.vec3Add(posA, posB), 0.5);
+
+        // Draw solid cylinder with clip plane
+        gl.disable(gl.BLEND);
+        if (cylinderSolidProgram) {
+            gl.useProgram(cylinderSolidProgram);
+
+            var solidMatrixLoc = gl.getUniformLocation(cylinderSolidProgram, 'u_matrix');
+            gl.uniformMatrix4fv(solidMatrixLoc, false, matrix);
+
+            var planePointLoc = gl.getUniformLocation(cylinderSolidProgram, 'u_planePoint');
+            gl.uniform3fv(planePointLoc, planeMid);
+
+            var planeNormalLoc = gl.getUniformLocation(cylinderSolidProgram, 'u_planeNormal');
+            gl.uniform3fv(planeNormalLoc, planeNormal);
+
+            var clipEnabledLoc = gl.getUniformLocation(cylinderSolidProgram, 'u_clipEnabled');
+            var clipToCylinderLoc = gl.getUniformLocation(cylinderSolidProgram, 'u_clipToCylinder');
+
+            // Draw cylinder sides + caps with clip
+            gl.uniform1f(clipEnabledLoc, 1.0);
+            gl.uniform1f(clipToCylinderLoc, 0.0);
+
+            var sideVertices = generateCylinderVertices(64, 32);
+            var sideBuffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, sideBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, sideVertices, gl.STATIC_DRAW);
+
+            var solidPosLoc = gl.getAttribLocation(cylinderSolidProgram, 'a_position');
+            gl.enableVertexAttribArray(solidPosLoc);
+            gl.vertexAttribPointer(solidPosLoc, 3, gl.FLOAT, false, 0, 0);
+
+            gl.drawArrays(gl.TRIANGLES, 0, sideVertices.length / 3);
+
+            var capVertices = generateCylinderCaps(64);
+            var capBuffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, capBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, capVertices, gl.STATIC_DRAW);
+            gl.vertexAttribPointer(solidPosLoc, 3, gl.FLOAT, false, 0, 0);
+
+            gl.drawArrays(gl.TRIANGLES, 0, capVertices.length / 3);
+
+            // Draw cross-section (colored interior at the cut)
+            gl.depthMask(false);
+            gl.uniform1f(clipEnabledLoc, 0.0);
+            gl.uniform1f(clipToCylinderLoc, 1.0);
+
+            var crossVertices = generateCylinderCrossSection(posA, posB, 40);
+            var crossBuffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, crossBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, crossVertices, gl.STATIC_DRAW);
+            gl.vertexAttribPointer(solidPosLoc, 3, gl.FLOAT, false, 0, 0);
+
+            gl.drawArrays(gl.TRIANGLES, 0, crossVertices.length / 3);
+            gl.depthMask(true);
+
+            gl.uniform1f(clipEnabledLoc, 0.0);
+            gl.uniform1f(clipToCylinderLoc, 0.0);
+        }
+
         // Draw points A, B, T
         gl.enable(gl.BLEND);
         gl.useProgram(cylinderPointProgram);
-
-        var posA = hsvToCylinderPos(hsvA[0], hsvA[1], hsvA[2]);
-        var posB = hsvToCylinderPos(hsvB[0], hsvB[1], hsvB[2]);
 
         var tHue = (hueA + (hueB - hueA) * t) % 1;
         var tSat = hsvA[1] + (hsvB[1] - hsvA[1]) * t;

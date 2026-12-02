@@ -30,6 +30,13 @@
     var hsvADisplay = document.getElementById('hsvA');
     var hsvBDisplay = document.getElementById('hsvB');
 
+    var valueBarTrackA = document.getElementById('valueBarTrackA');
+    var valueBarTrackB = document.getElementById('valueBarTrackB');
+    var valueBarGradientA = document.getElementById('valueBarGradientA');
+    var valueBarGradientB = document.getElementById('valueBarGradientB');
+    var valueBarThumbA = document.getElementById('valueBarThumbA');
+    var valueBarThumbB = document.getElementById('valueBarThumbB');
+
     var rgbBlendSwatch = document.getElementById('rgbBlendSwatch');
     var hsvBlendSwatch = document.getElementById('hsvBlendSwatch');
     var rgbBlendRgb = document.getElementById('rgbBlendRgb');
@@ -45,11 +52,16 @@
     var colorB = [0, 255, 255];
     var t = parseFloat(tSlider.value);
 
+    // Shadow HSV state — preserves hue/sat when V=0 (where rgb2hsv loses info)
+    var stateA = { h: 0, s: 1, v: 1 };
+    var stateB = { h: 0.5, s: 1, v: 1 };
+
     var hueDirection = 'shortest';
     var spiralRevolutions = 1;
 
     var draggingDot = null;
     var activeCanvas = null;
+    var draggingValueBar = null;
 
     // Cube state
     var cubeRotationX = 2.66;
@@ -109,6 +121,8 @@
 
         Cube.renderCube(cubeCanvas, rgbCanvas, colorA, colorB, t, cubeRotationX, cubeRotationY, cubeRotationZ, cubeZoom);
         Cylinder.renderCylinder(cylinderCanvas, rgbCanvas, colorA, colorB, t, hueDirection, spiralRevolutions, cylinderRotationX, cylinderRotationY, cylinderRotationZ, cylinderZoom);
+
+        updateValueBars();
     }
 
     // ============================================
@@ -122,7 +136,7 @@
         return { clientX: event.clientX, clientY: event.clientY };
     }
 
-    function getColorFromCanvas(canvas, event) {
+    function getColorFromCanvas(canvas, event, dot) {
         var coords = getClientCoords(event);
         var rect = canvas.getBoundingClientRect();
         var x = ((coords.clientX - rect.left) / rect.width) * 2 - 1;
@@ -136,14 +150,16 @@
         if (hue >= 1) hue -= 1;
         var sat = Math.min(dist / Wheel.WHEEL_SCALE, 1);
 
-        return Color.hsv2rgb(hue, sat, 1);
+        var state = (dot === 'A') ? stateA : stateB;
+        state.h = hue;
+        state.s = sat;
+
+        return Color.hsv2rgb(hue, sat, state.v);
     }
 
     function getDotPositions(mode) {
-        var hsvA_val = Color.rgb2hsv(colorA[0], colorA[1], colorA[2]);
-        var hsvB_val = Color.rgb2hsv(colorB[0], colorB[1], colorB[2]);
-        var hA = hsvA_val[0], sA = hsvA_val[1];
-        var hB = hsvB_val[0], sB = hsvB_val[1];
+        var hA = stateA.h, sA = stateA.s;
+        var hB = stateB.h, sB = stateB.s;
 
         var angleA = (0.25 - hA) * 2 * Math.PI;
         var posA = {
@@ -310,7 +326,7 @@
                 tSlider.value = t;
                 update();
             } else {
-                var newColor = getColorFromCanvas(canvas, e);
+                var newColor = getColorFromCanvas(canvas, e, draggingDot);
                 if (newColor) {
                     if (draggingDot === 'A') {
                         colorA = newColor;
@@ -330,7 +346,7 @@
                 tSlider.value = t;
                 update();
             } else {
-                var newColor = getColorFromCanvas(activeCanvas, e);
+                var newColor = getColorFromCanvas(activeCanvas, e, draggingDot);
                 if (newColor) {
                     if (draggingDot === 'A') {
                         colorA = newColor;
@@ -353,7 +369,7 @@
     }
 
     function setupCanvasInteraction(canvas) {
-        canvas.addEventListener('mousedown', function(e) { handleDragStart(canvas, e); });
+        canvas.addEventListener('mousedown', function(e) { if (e.button === 0) handleDragStart(canvas, e); });
 
         canvas.addEventListener('mousemove', function(e) {
             if (!draggingDot) {
@@ -372,6 +388,59 @@
 
     setupCanvasInteraction(rgbCanvas);
     setupCanvasInteraction(hsvCanvas);
+
+    // Right-click to copy color values
+    var copyToast = document.getElementById('copyToast');
+    var toastTimer = null;
+
+    function showToast(text) {
+        copyToast.textContent = text;
+        copyToast.classList.add('visible');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function() {
+            copyToast.classList.remove('visible');
+        }, 1500);
+    }
+
+    function getColorForDot(dot, canvas) {
+        if (dot === 'A') return colorA;
+        if (dot === 'B') return colorB;
+        if (canvas === rgbCanvas) {
+            return Color.lerpRGB(colorA, colorB, t);
+        } else {
+            return Color.lerpHSV(colorA, colorB, t, hueDirection, spiralRevolutions);
+        }
+    }
+
+    function formatHsvDegrees(rgb) {
+        var hsv = Color.rgb2hsv(rgb[0], rgb[1], rgb[2]);
+        return Math.round(hsv[0] * 360) + ', ' + Math.round(hsv[1] * 100) + ', ' + Math.round(hsv[2] * 100);
+    }
+
+    function handleContextMenu(canvas, e) {
+        var dot = checkDotClick(canvas, e);
+        if (!dot) return;
+
+        e.preventDefault();
+        var rgb = getColorForDot(dot, canvas);
+        var copyText, displayText;
+        var label = dot === 'T' ? 't' : dot;
+
+        if (canvas === rgbCanvas) {
+            copyText = Color.rgbToHex(rgb);
+            displayText = 'Copied ' + label + '  ' + copyText;
+        } else {
+            copyText = formatHsvDegrees(rgb);
+            displayText = 'Copied ' + label + '  hsv(' + copyText + ')';
+        }
+
+        navigator.clipboard.writeText(copyText).then(function() {
+            showToast(displayText);
+        });
+    }
+
+    rgbCanvas.addEventListener('contextmenu', function(e) { handleContextMenu(rgbCanvas, e); });
+    hsvCanvas.addEventListener('contextmenu', function(e) { handleContextMenu(hsvCanvas, e); });
 
     hsvCanvas.addEventListener('wheel', function(e) {
         if (hueDirection === 'spiralCW' || hueDirection === 'spiralCCW') {
@@ -571,6 +640,116 @@
     });
 
     // ============================================
+    // Value Bar Functions
+    // ============================================
+
+    function updateValueBars() {
+        var fullA = Color.hsv2rgb(stateA.h, stateA.s, 1.0);
+        var fullB = Color.hsv2rgb(stateB.h, stateB.s, 1.0);
+
+        var cssA = 'rgb(' + fullA[0] + ',' + fullA[1] + ',' + fullA[2] + ')';
+        var cssB = 'rgb(' + fullB[0] + ',' + fullB[1] + ',' + fullB[2] + ')';
+
+        valueBarGradientA.style.background = 'linear-gradient(to top, #000, ' + cssA + ')';
+        valueBarGradientB.style.background = 'linear-gradient(to top, #000, ' + cssB + ')';
+
+        var thumbTopA = (1 - stateA.v) * 100;
+        var thumbTopB = (1 - stateB.v) * 100;
+        valueBarThumbA.style.top = thumbTopA + '%';
+        valueBarThumbB.style.top = thumbTopB + '%';
+
+        var actualA = Color.hsv2rgb(stateA.h, stateA.s, stateA.v);
+        var actualB = Color.hsv2rgb(stateB.h, stateB.s, stateB.v);
+        valueBarThumbA.style.backgroundColor = 'rgb(' + actualA[0] + ',' + actualA[1] + ',' + actualA[2] + ')';
+        valueBarThumbB.style.backgroundColor = 'rgb(' + actualB[0] + ',' + actualB[1] + ',' + actualB[2] + ')';
+    }
+
+    function getValueFromBarPosition(track, event) {
+        var coords = getClientCoords(event);
+        var rect = track.getBoundingClientRect();
+        var y = coords.clientY - rect.top;
+        var ratio = y / rect.height;
+        return Math.max(0, Math.min(1, 1 - ratio));
+    }
+
+    function applyValueToColor(barId, newValue) {
+        if (barId === 'A') {
+            stateA.v = newValue;
+            colorA = Color.hsv2rgb(stateA.h, stateA.s, stateA.v);
+        } else {
+            stateB.v = newValue;
+            colorB = Color.hsv2rgb(stateB.h, stateB.s, stateB.v);
+        }
+        update();
+    }
+
+    function alignValueBars() {
+        var wheelCardA = document.querySelector('.wheel-card:first-child');
+        var canvasContainerA = wheelCardA ? wheelCardA.querySelector('.canvas-container') : null;
+        var barA = document.getElementById('valueBarA');
+        var barB = document.getElementById('valueBarB');
+
+        if (!canvasContainerA || !barA || !barB) return;
+
+        var cardRect = wheelCardA.getBoundingClientRect();
+        var canvasRect = canvasContainerA.getBoundingClientRect();
+        var topPad = canvasRect.top - cardRect.top;
+        var bottomPad = cardRect.bottom - canvasRect.bottom;
+
+        barA.style.paddingTop = topPad + 'px';
+        barA.style.paddingBottom = bottomPad + 'px';
+        barB.style.paddingTop = topPad + 'px';
+        barB.style.paddingBottom = bottomPad + 'px';
+    }
+
+    // Value bar event handlers
+    function handleValueBarStart(barId, track, e) {
+        e.preventDefault();
+        draggingValueBar = barId;
+        var newValue = getValueFromBarPosition(track, e);
+        applyValueToColor(barId, newValue);
+    }
+
+    valueBarTrackA.addEventListener('mousedown', function(e) {
+        handleValueBarStart('A', valueBarTrackA, e);
+    });
+    valueBarTrackB.addEventListener('mousedown', function(e) {
+        handleValueBarStart('B', valueBarTrackB, e);
+    });
+
+    valueBarTrackA.addEventListener('touchstart', function(e) {
+        handleValueBarStart('A', valueBarTrackA, e);
+    }, { passive: false });
+    valueBarTrackB.addEventListener('touchstart', function(e) {
+        handleValueBarStart('B', valueBarTrackB, e);
+    }, { passive: false });
+
+    document.addEventListener('mousemove', function(e) {
+        if (draggingValueBar) {
+            var track = draggingValueBar === 'A' ? valueBarTrackA : valueBarTrackB;
+            var newValue = getValueFromBarPosition(track, e);
+            applyValueToColor(draggingValueBar, newValue);
+        }
+    });
+
+    document.addEventListener('touchmove', function(e) {
+        if (draggingValueBar) {
+            e.preventDefault();
+            var track = draggingValueBar === 'A' ? valueBarTrackA : valueBarTrackB;
+            var newValue = getValueFromBarPosition(track, e);
+            applyValueToColor(draggingValueBar, newValue);
+        }
+    }, { passive: false });
+
+    document.addEventListener('mouseup', function() {
+        draggingValueBar = null;
+    });
+
+    document.addEventListener('touchend', function() {
+        draggingValueBar = null;
+    });
+
+    // ============================================
     // UI Control Event Handlers
     // ============================================
 
@@ -656,6 +835,7 @@
     });
 
     window.addEventListener('resize', function() {
+        alignValueBars();
         update();
     });
 
@@ -697,6 +877,7 @@
     // Initial Render
     // ============================================
 
+    alignValueBars();
     update();
     updateHeader();
     updateSpiralControlsVisibility();
